@@ -1,0 +1,123 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Penalty Rivals</title>
+<style>
+*{box-sizing:border-box;margin:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+body{font:16px system-ui,sans-serif;color:#fff;background:#06130f;overflow:hidden;height:100dvh}
+canvas{position:fixed;inset:0}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:max(10px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+.p{background:#06130fdd;border-radius:16px;padding:12px;width:min(100%,420px);text-align:center;display:grid;gap:8px}
+h1{font:italic 900 44px/1 Impact,system-ui;color:#39ff88}
+button,input{font:700 17px system-ui;border:0;border-radius:10px;min-height:48px;padding:0 12px}
+button{background:#39ff88;color:#04140b}button.alt{background:#1d3b30;color:#fff}button.on{outline:3px solid #fff}
+input{text-align:center;user-select:text;-webkit-user-select:text}
+.row{display:flex;gap:6px}.row>*{flex:1;min-width:0}
+#pad{height:110px;border:5px solid #fff;border-bottom:0;position:relative;touch-action:none}
+#dot{position:absolute;width:24px;height:24px;border-radius:50%;background:#39ff88;transform:translate(-50%,-50%)}
+meter{width:100%;height:18px}
+</style><div id="ui"></div>
+<script type="module">
+import*as THREE from'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const $=s=>document.querySelector(s),ui=$('#ui');
+const store=(k,v)=>{try{return v===undefined?localStorage.getItem(k):localStorage.setItem(k,v)}catch{return null}};
+let id;try{id=sessionStorage.pid}catch{}
+id=id||store('pid')||Math.random().toString(36).slice(2)+Date.now();store('pid',id);try{sessionStorage.pid=id}catch{}
+let ws,S,msg='',join=null,muted=store('mute')==='1',name=store('name')||'',aim={x:0,y:.3},type='normal',flight,keeper='',charge,ready=0;
+// 3D
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;document.body.prepend(R.domElement);
+const sc=new THREE.Scene();sc.background=new THREE.Color(0x0b1d3a);
+const cam=new THREE.PerspectiveCamera(55,1,.1,200);
+const size=()=>{R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<.8?72:50;cam.updateProjectionMatrix()};addEventListener('resize',size);size();
+sc.add(new THREE.HemisphereLight(0xcfe4ff,0x1d4a25,1.6));
+const sun=new THREE.DirectionalLight(0xffffff,1.8);sun.position.set(6,14,8);sun.castShadow=true;sc.add(sun);
+const mesh=(g,c,x=0,y=0,z=0,p=sc)=>{const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:c}));m.position.set(x,y,z);p.add(m);return m};
+const box=(w,h,d,...a)=>mesh(new THREE.BoxGeometry(w,h,d),...a);
+for(let i=0;i<14;i++)box(44,.1,4,i%2?0x2e8b3c:0x35a046,0,-.05,i*4-14).receiveShadow=true;
+for(const [w,d,x,z] of [[44,.1,0,0],[18,.1,0,5.5],[.1,5.5,-9,2.75],[.1,5.5,9,2.75]])box(w,.02,d,0xffffff,x,.01,z);
+mesh(new THREE.CircleGeometry(.12,16),0xffffff,0,.02,11).rotation.x=-Math.PI/2;
+for(const x of[-3.66,3.66])box(.12,2.44,.12,0xffffff,x,1.22,0);box(7.44,.12,.12,0xffffff,0,2.44,0);
+const net=new THREE.Mesh(new THREE.BoxGeometry(7.32,2.44,1.8,30,10,8),new THREE.MeshBasicMaterial({color:0xffffff,wireframe:true,transparent:true,opacity:.18}));net.position.set(0,1.22,-.92);sc.add(net);
+for(let i=0;i<6;i++)box(44,.8,1.5,0x26324a,0,i*.8+.4,-8-i*1.5);
+const n=1400,crowd=new THREE.InstancedMesh(new THREE.BoxGeometry(.35,.55,.35),new THREE.MeshLambertMaterial(),n),o=new THREE.Object3D(),col=new THREE.Color();
+for(let i=0;i<n;i++){const row=i%6;o.position.set(Math.random()*42-21,row*.8+1.05,-8-row*1.5);o.updateMatrix();crowd.setMatrixAt(i,o.matrix);crowd.setColorAt(i,col.setHSL(Math.random(),.6,.55))}sc.add(crowd);
+for(const x of[-17,17]){box(.3,13,.3,0x8899aa,x,6.5,-15);box(3,1.4,.3,0xffffee,x,13,-15).material.emissive.set(0xffffcc)}
+function man(shirt){const g=new THREE.Group();box(.62,.75,.35,shirt,0,1.15,0,g);mesh(new THREE.SphereGeometry(.23,16,12),0xd9a57b,0,1.78,0,g);
+ for(const s of[-1,1]){box(.22,.8,.22,0x111111,s*.18,.4,0,g);box(.16,.75,.16,shirt,s*.48,1.3,0,g).rotation.z=s*.5}
+ g.traverse(m=>m.castShadow=true);sc.add(g);return g}
+const gk=man(0xffd000),kicker=man(0xe8363d);
+const ball=mesh(new THREE.IcosahedronGeometry(.18,1),0xffffff,0,.18,11);ball.material.flatShading=true;ball.castShadow=true;
+const DIVE={L:[-1.9,.1,1.3],R:[1.9,.1,-1.3],J:[0,.8,0],C:[0,0,0]};
+function frame(){requestAnimationFrame(frame);const now=performance.now();let bx=0,by=.18,bz=11,d=[0,0,0],kz=12.6,look=[0,1,0],pos=[0,3.2,17];
+ if(flight){const f=flight,t=now-f.t0-f.run,p=Math.max(0,Math.min(1,t/f.dur)),e=f.end||f.guess;
+  kz=12.6-1.3*Math.min(1,(now-f.t0)/f.run);
+  bx=e.x*p+(f.type==='curve'?Math.sin(p*Math.PI)*1.6*(e.x<0?-1:1):0);
+  by=.18+(e.y-.18)*p+Math.sin(p*Math.PI)*(f.type==='chip'?2.2:.35);bz=11-11.3*p;
+  if(f.end&&p===1){const q=Math.min(1,(t-f.dur)/400);if(e.res==='goal')bz-=q*1.2;else if(e.res==='miss')bz-=q*4;else{bz+=q*3;by=Math.max(.18,by-q*1.5)}}
+  if(f.dive){const q=Math.min(1,(now-f.diveT)/350);d=DIVE[f.dive].map(v=>v*q)}
+  if(t>0){look=[bx*.4,1,bz*.4];pos=[0,2.8,9+bz*.6]}}
+ ball.position.set(bx,by,bz);ball.rotation.x=-bz*2;
+ gk.position.set(d[0],d[1],.1);gk.rotation.z=d[2];kicker.position.set(-.7,0,kz);
+ cam.position.lerp(new THREE.Vector3(...pos),.06);cam.lookAt(...look);R.render(sc,cam)}frame();
+// sound
+let ac;function beep(f,dur,kind='sine',v=.2){if(muted||!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type=kind;o.frequency.value=f;g.gain.setValueAtTime(v,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+dur);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+dur)}
+function cheer(v){if(muted||!ac)return;const b=ac.createBuffer(1,ac.sampleRate*1.8,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=(Math.random()*2-1)*v*Math.sin(Math.PI*i/a.length);const s=ac.createBufferSource(),f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=900;s.buffer=b;s.connect(f).connect(ac.destination);s.start()}
+addEventListener('pointerdown',()=>{ac=ac||new AudioContext();ac.resume()});
+// network
+function connect(){ws=new WebSocket(location.origin.replace(/^http/,'ws'));
+ ws.onopen=()=>{if(join){tx(join);}msg='';render()};
+ ws.onclose=e=>{if(e.code===4000){join=null;S=null;msg='This match was opened in another tab.'}else msg='Reconnecting…';render();setTimeout(connect,1500)};
+ ws.onmessage=ev=>{const m=JSON.parse(ev.data);
+  if(m.t==='state'){const was=S&&S.phase;S=m;join={t:'join',code:m.code,id,name};history.replaceState(0,'','?room='+m.code);
+   if(m.phase==='aim'&&was!=='aim'){flight=null;keeper='';ready=Date.now()+3000;[0,1000,2000].forEach(t=>setTimeout(()=>{beep(600,.15);render()},t));setTimeout(()=>{beep(1200,.3);render()},3000)}
+   if(m.phase==='over'&&was!=='over'){beep(2000,.9,'square',.1);const w=store(m.winner===m.you?'w':'l');store(m.winner===m.you?'w':'l',+w+1)}
+   msg=''}
+  if(m.t==='kick'){flight={...m,t0:performance.now(),guess:{x:m.x*3.5,y:.15+m.y*2.05+Math.max(0,m.power-.85)*5}};setTimeout(()=>beep(90,.2,'triangle',.6),m.run)}
+  if(m.t==='dive'&&flight&&!flight.dive){flight.dive=m.dir;flight.diveT=performance.now()}
+  if(m.t==='result'&&flight){flight.end=m;msg={goal:'GOAL!',save:'SAVED!',miss:'MISSED!',post:'OFF THE POST!'}[m.res];if(m.res==='goal')cheer(.5);else{cheer(.2);beep(m.res==='post'?1500:200,.4)}}
+  if(m.t==='error'){msg=m.msg;join=null;S=null;history.replaceState(0,'','/')}
+  if(m.t==='closed'){S=null;join=null;flight=null;msg='The match was closed.';history.replaceState(0,'','/')}
+  render()}}
+const tx=m=>ws.readyState===1&&ws.send(JSON.stringify(m));
+const enter=(t,code)=>{name=($('#name')?.value||name||'Player').trim();store('name',name);join={t,code,id,name};tx(join)};
+const esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const btn=(a,l,c='')=>`<button data-a="${a}" class="${c}">${l}</button>`;
+function render(){const code=$('#code')?.value||new URLSearchParams(location.search).get('room')||'';name=$('#name')?.value??name;
+ const snd=btn('mute',muted?'Sound off':'Sound on','alt');
+ if(!S){ui.innerHTML=`<div class="p"><h1>PENALTY<br>RIVALS</h1><b>ONE GOAL. ONE SAVE. ONE WINNER.</b></div><div class="p"><div>${esc(msg)}</div>
+ <input id="name" maxlength="14" placeholder="Your name" value="${esc(name)}">${btn('quick','Play online')}${btn('create','Create private room')}
+ <input id="code" maxlength="6" placeholder="Room code" value="${esc(code)}">${btn('join','Join with room code')}<div class="row">${btn('how','How to play','alt')}${snd}</div>
+ <small>Your record: ${+store('w')} wins, ${+store('l')} losses</small></div>`;return}
+ const me=S.you,P=S.players,score=P.map(p=>{const g=p.kicks.filter(Boolean).length,from=Math.floor(Math.max(0,p.kicks.length-1)/5)*5;
+  return`<div class="row"><b style="text-align:left">⚽ ${esc(p.name)}${p.online?'':' (offline)'}</b><span>${Array.from({length:5},(_,i)=>p.kicks[from+i]===undefined?'⚪':p.kicks[from+i]?'🟢':'🔴').join('')}</span><b style="flex:0 0 28px">${g}</b></div><small>${p.saves} saves, ${Math.max(0,5-p.kicks.length)} kicks left</small>`}).join('');
+ let c='';const shoot=S.shooter===me;
+ if(S.phase==='wait')c=`<b>Waiting for your opponent…</b><h1>${S.code}</h1>${btn('share','Share invite link')}${btn('copy','Copy room code','alt')}`;
+ else if(P.some(p=>!p.online))c='<b>Opponent disconnected. Waiting for them to reconnect…</b>';
+ else if(S.phase==='over')c=`<h1>${S.winner===me?'YOU WIN':'YOU LOSE'}</h1>${btn('again','Play again')}`;
+ else if(S.phase==='aim'&&Date.now()<ready)c=`<h1>${Math.ceil((ready-Date.now())/1000)}</h1><b>You ${shoot?'shoot':'keep goal'}</b>`;
+ else if(shoot&&S.phase==='aim')c=`<b>Your kick: aim, then hold to power up</b><div id="pad"><div id="dot" style="left:${50+aim.x*50}%;top:${100-aim.y*100}%"></div></div>
+  <div class="row">${['normal','power','curve','chip'].map(t=>btn('type:'+t,t,type===t?'on':'alt')).join('')}</div><meter id="pow" max="1" high=".85" optimum=".5" value="0"></meter><button id="shoot">Hold to shoot</button>`;
+ else if(!shoot)c=`<b>${S.phase==='aim'?'You’re in goal. Get ready…':'Dive!'}</b><div class="row">${[['L','◀ Left'],['C','Stay'],['J','Jump'],['R','Right ▶']].map(([k,l])=>btn('dive:'+k,l,keeper===k?'on':'')).join('')}</div>`;
+ else c='<b>Shot taken…</b>';
+ ui.innerHTML=`<div class="p">${score}${P[0]?.kicks.length>=5&&P[1]?.kicks.length>=5&&S.phase!=='over'?'<b>Sudden death</b>':''}</div><h1>${S.phase==='result'?msg:''}</h1><div class="p">${msg==='Reconnecting…'?msg:''}${c}<div class="row">${snd}${btn('leave','Return to lobby','alt')}</div></div>`}
+function dive(k){if(!flight||keeper||S.phase!=='flight'||S.shooter===S.you)return;const at=performance.now()-flight.t0-flight.run;if(at<0)return;keeper=k;tx({t:'dive',dir:k,at});render()}
+function fire(){if(!charge)return;clearInterval(charge.i);const power=charge.p;charge=null;tx({t:'shot',...aim,power,type})}
+function start(){if(charge||!$('#shoot'))return;const t=performance.now();charge={p:0,i:setInterval(()=>{const u=(performance.now()-t)/900%2;charge.p=u>1?2-u:u;const m=$('#pow');if(m)m.value=charge.p},30)}}
+function setAim(x,y){aim={x:Math.max(-1,Math.min(1,x)),y:Math.max(0,Math.min(1,y))};const d=$('#dot');if(d){d.style.left=50+aim.x*50+'%';d.style.top=100-aim.y*100+'%'}}
+ui.onpointerdown=e=>{const b=e.target.closest('button'),pad=e.target.closest('#pad');
+ if(pad){const r=pad.getBoundingClientRect();setAim((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height)}
+ if(b?.id==='shoot')start();if(b?.dataset.a?.startsWith('dive:'))dive(b.dataset.a[5])};
+addEventListener('pointerup',fire);addEventListener('pointercancel',fire);
+ui.onclick=async e=>{const a=e.target.closest('button')?.dataset.a;if(!a)return;
+ if(a==='quick'||a==='create')enter(a);if(a==='join')enter(a,$('#code').value);
+ if(a==='how')alert('Take turns shooting and saving, five kicks each, then sudden death. Shooter: tap the goal to aim, pick a shot, hold to charge, release. Too much power goes high. Keeper: watch the ball and tap a dive. Desktop: arrows aim, hold Space to shoot, A S W D to dive.');
+ if(a==='mute'){muted=!muted;store('mute',muted?'1':'0')}
+ if(a.startsWith('type:'))type=a.slice(5);
+ if(a==='copy'||a==='share'){const link=location.origin+'/?room='+S.code;try{if(a==='copy')await navigator.clipboard.writeText(S.code);else if(navigator.share)await navigator.share({url:link});else await navigator.clipboard.writeText(link)}catch{}}
+ if(a==='again')tx({t:'again'});
+ if(a==='leave'&&confirm('Leave and close this match?')){tx({t:'leave'})}
+ render()};
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;const k=e.code,s=.1;
+ if(k==='ArrowLeft')setAim(aim.x-s,aim.y);if(k==='ArrowRight')setAim(aim.x+s,aim.y);if(k==='ArrowUp')setAim(aim.x,aim.y+s);if(k==='ArrowDown')setAim(aim.x,aim.y-s);
+ if(k==='Space'){e.preventDefault();if(!e.repeat)start()}
+ const d={KeyA:'L',KeyS:'C',KeyW:'J',KeyD:'R'}[k];if(d)dive(d)});
+addEventListener('keyup',e=>{if(e.code==='Space')fire()});
+connect();render();
+</script></html>
